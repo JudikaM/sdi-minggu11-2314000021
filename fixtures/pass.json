@@ -1,0 +1,24 @@
+{
+  "SchemaVersion": 2,
+  "ArtifactName": "TRAINING ONLY, NOT A REAL SCAN",
+  "ArtifactType": "container_image",
+  "Metadata": {
+    "ImageID": "TRAINING-IMAGE-NOT-REAL"
+  },
+  "Results": [
+    {
+      "Target": "training-packages",
+      "Class": "os-pkgs",
+      "Type": "training",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "TRAINING-001-NOT-A-CVE",
+          "PkgName": "demo-library",
+          "InstalledVersion": "1.0",
+          "FixedVersion": "",
+          "Severity": "MEDIUM"
+        }
+      ]
+    }
+  ]
+}

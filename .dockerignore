@@ -1,0 +1,9 @@
+.git
+.github
+.runtime
+.secrets
+__pycache__
+*.pyc
+*.env
+evidence
+README.md
