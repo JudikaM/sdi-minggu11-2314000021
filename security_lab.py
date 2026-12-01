@@ -8,6 +8,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+import tarfile
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from policy import evaluate
@@ -42,6 +43,30 @@ def sha(path):
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def config_digest(archive):
+    """Digest config image di dalam arsip `docker image save`.
+
+    Dengan containerd image store, `docker image inspect .Id` berisi digest OCI index,
+    sedangkan Trivy melaporkan digest config. Keduanya objek berbeda dari image yang sama,
+    jadi dicatat terpisah dan tidak disamakan.
+    """
+    with tarfile.open(archive) as tar:
+        manifest = json.load(tar.extractfile("manifest.json"))
+        if len(manifest) != 1:
+            raise ValueError("arsip harus berisi tepat satu image")
+        member = manifest[0]["Config"]
+        blob = tar.extractfile(member).read()
+    digest = "sha256:" + hashlib.sha256(blob).hexdigest()
+    if not digest.endswith(Path(member).name.removesuffix(".json")):
+        raise ValueError("isi config image tidak cocok dengan namanya di arsip")
+    return digest
+
+
+def report_image_id(image):
+    # Metadata tanpa config_digest berasal dari image store klasik: image ID = digest config.
+    return image.get("config_digest", image["image_id"])
 
 
 def run(args, capture=False):
@@ -86,7 +111,7 @@ def build():
     image = run(["docker", "image", "inspect", TAG, "--format", "{{.Id}}"], capture=True).strip()
     archive = STATE / "image.tar"
     run(["docker", "image", "save", "-o", str(archive), image])
-    data = {"image_id": image, "version": VERSION, "tag": TAG,
+    data = {"image_id": image, "config_digest": config_digest(archive), "version": VERSION, "tag": TAG,
             "archive_sha256": sha(archive), "source_sha256": sha(ROOT / "app.py"), "built_at": now()}
     save(STATE / "image.json", data)
     # Hasil scan lama tidak berlaku untuk kandidat yang baru.
@@ -174,7 +199,7 @@ def scan():
                       "--exit-code", "0", "--output", "/reports/vulnerabilities.json"])
         report = load(EVIDENCE / "vulnerabilities.json")
         evaluate(report)  # Validasi bentuk report sebelum mencatat scan selesai.
-        if report["Metadata"]["ImageID"] != image["image_id"]:
+        if report["Metadata"]["ImageID"] != report_image_id(image):
             raise ValueError("image ID pada laporan berbeda")
         sbom = load(EVIDENCE / "sbom.cdx.json")
         if sbom.get("bomFormat") != "CycloneDX" or not sbom.get("components"):
@@ -201,7 +226,7 @@ def gate():
         if manifest.get(field) != sha(file):
             raise ValueError("bukti berubah: " + file.name)
     report = load(EVIDENCE / "vulnerabilities.json")
-    if report.get("Metadata", {}).get("ImageID") != image["image_id"]:
+    if report.get("Metadata", {}).get("ImageID") != report_image_id(image):
         raise ValueError("laporan bukan milik kandidat ini")
     result = evaluate(report)
     save(EVIDENCE / "gate.json", {"time": now(), "image_id": image["image_id"], **result})
